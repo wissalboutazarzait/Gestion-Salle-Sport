@@ -7,9 +7,7 @@ export interface User {
   rfidCardNumber: string;
   phoneNumber: string;
   gender: "MALE" | "FEMALE";
-  accountStatus: "ACTIVATED" | "DEACTIVATED";
-  joinDate: string;
- 
+  accountStatus: "ACTIVATED" | "DEACTIVATED"; 
 }
 
 export const getUsers = () => {

@@ -1,11 +1,16 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useEffect, useState } from "react";
+import { useDispatch, useSelector } from "react-redux";
+import { RootState, AppDispatch } from "@/store";
+import { fetchUsers, addUser, editUser, removeUser } from "@/store/userSlice";
+import { User } from "@/services/users";
 import { Eye, Edit, Trash2, Plus, X } from "lucide-react";
-import { getUsers, createUser, updateUser, deleteUser, User } from "@/services/users";
 
 export default function UsersPage() {
-  const [users, setUsers] = useState<User[]>([]);
+  const dispatch = useDispatch<AppDispatch>();
+  const { list: users, loading } = useSelector((state: RootState) => state.users);
+
   const [newUser, setNewUser] = useState<Omit<User, "id">>({
     name: "",
     email: "",
@@ -13,44 +18,25 @@ export default function UsersPage() {
     phoneNumber: "",
     gender: "MALE",
     accountStatus: "ACTIVATED",
-    joinDate: "",
   });
   const [showForm, setShowForm] = useState(false);
   const [selectedUser, setSelectedUser] = useState<User | null>(null);
-  const [editUser, setEditUser] = useState<User | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [editUserState, setEditUserState] = useState<User | null>(null);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
   useEffect(() => {
-    fetchUsers();
-  }, []);
+    dispatch(fetchUsers());
+  }, [dispatch]);
 
-  // Récupérer les utilisateurs
-  const fetchUsers = async () => {
-    setLoading(true);
-    try {
-      const response = await getUsers();
-      setUsers(response.data); // ✅ utilisation de .data
-    } catch (error) {
-      console.error("Erreur lors de la récupération des utilisateurs :", error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // Ajouter ou Modifier un utilisateur
   const handleSaveUser = async () => {
     try {
-      if (editUser) {
-        // Modification
-        const response = await updateUser(editUser.id, editUser);
-        const updated = response.data; // ✅ .data
-        setUsers(users.map(u => (u.id === updated.id ? updated : u)));
-        setEditUser(null);
+      if (editUserState) {
+        await dispatch(editUser(editUserState)).unwrap();
+        setSuccessMessage("Utilisateur modifié avec succès !");
+        setEditUserState(null);
       } else {
-        // Création
-        const response = await createUser(newUser);
-        const created = response.data; // ✅ .data
-        setUsers([...users, created]);
+        await dispatch(addUser(newUser)).unwrap();
+        setSuccessMessage("Nouvel utilisateur ajouté avec succès !");
       }
 
       setNewUser({
@@ -60,33 +46,38 @@ export default function UsersPage() {
         phoneNumber: "",
         gender: "MALE",
         accountStatus: "ACTIVATED",
-        joinDate: "",
       });
       setShowForm(false);
+
+      setTimeout(() => setSuccessMessage(null), 3000);
     } catch (error) {
       console.error("Erreur lors de l'enregistrement :", error);
     }
   };
 
-  // Supprimer un utilisateur
   const handleDeleteUser = async (id: number) => {
     if (!confirm("Voulez-vous vraiment supprimer cet utilisateur ?")) return;
     try {
-      await deleteUser(id);
-      setUsers(users.filter(u => u.id !== id));
+      await dispatch(removeUser(id)).unwrap();
     } catch (error) {
       console.error("Erreur lors de la suppression :", error);
     }
   };
 
-  // Ouvrir modal édition
   const handleEditUser = (user: User) => {
-    setEditUser(user);
+    setEditUserState(user);
     setShowForm(true);
   };
 
   return (
     <div className="p-6 min-h-screen bg-gray-50">
+      {/* Message de succès */}
+      {successMessage && (
+        <div className="fixed top-4 right-4 bg-green-500 text-white px-4 py-2 rounded shadow animate-fadeIn">
+          {successMessage}
+        </div>
+      )}
+
       {/* Header */}
       <div className="flex justify-between items-center mb-6">
         <h1 className="text-2xl font-bold text-gray-800">Liste des utilisateurs</h1>
@@ -94,7 +85,7 @@ export default function UsersPage() {
           className="flex items-center gap-2 px-4 py-2 bg-green-600 hover:bg-green-700 text-white text-sm font-medium rounded-lg shadow"
           onClick={() => {
             setShowForm(true);
-            setEditUser(null);
+            setEditUserState(null);
           }}
         >
           <Plus size={16} /> Ajouter un utilisateur
@@ -177,7 +168,7 @@ export default function UsersPage() {
             </button>
 
             <h2 className="text-2xl font-bold mb-6 text-gray-800 text-center">
-              {editUser ? "Modifier l'utilisateur" : "Ajouter un nouvel utilisateur"}
+              {editUserState ? "Modifier l'utilisateur" : "Ajouter un nouvel utilisateur"}
             </h2>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -186,10 +177,12 @@ export default function UsersPage() {
                   <label className="mb-1 font-medium text-gray-700">{key}</label>
                   <input
                     type={key==="email"?"email":"text"}
+                    required
+                    pattern={key==="email" ? "[a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,}$" : key==="phoneNumber" ? "^[0-9]{10,15}$" : undefined}
                     className="border px-3 py-2 rounded-lg w-full shadow-sm focus:ring-2 focus:ring-green-500"
-                    value={(editUser ? editUser[key as keyof User] : newUser[key as keyof Omit<User,"id">]) || ""}
+                    value={(editUserState ? editUserState[key as keyof User] : newUser[key as keyof Omit<User,"id">]) || ""}
                     onChange={e => {
-                      if (editUser) setEditUser({ ...editUser, [key]: e.target.value } as User);
+                      if (editUserState) setEditUserState({ ...editUserState, [key]: e.target.value } as User);
                       else setNewUser({ ...newUser, [key]: e.target.value });
                     }}
                   />
@@ -201,9 +194,9 @@ export default function UsersPage() {
                 <label className="mb-1 font-medium text-gray-700">Genre</label>
                 <select
                   className="border px-3 py-2 rounded-lg w-full shadow-sm focus:ring-2 focus:ring-green-500"
-                  value={(editUser ? editUser.gender : newUser.gender) || "MALE"}
+                  value={(editUserState ? editUserState.gender : newUser.gender) || "MALE"}
                   onChange={e => {
-                    if (editUser) setEditUser({ ...editUser, gender: e.target.value as "MALE" | "FEMALE" });
+                    if (editUserState) setEditUserState({ ...editUserState, gender: e.target.value as "MALE" | "FEMALE" });
                     else setNewUser({ ...newUser, gender: e.target.value as "MALE" | "FEMALE" });
                   }}
                 >
@@ -217,9 +210,9 @@ export default function UsersPage() {
                 <label className="mb-1 font-medium text-gray-700">Statut du compte</label>
                 <select
                   className="border px-3 py-2 rounded-lg w-full shadow-sm focus:ring-2 focus:ring-green-500"
-                  value={(editUser ? editUser.accountStatus : newUser.accountStatus) || "ACTIVATED"}
+                  value={(editUserState ? editUserState.accountStatus : newUser.accountStatus) || "ACTIVATED"}
                   onChange={e => {
-                    if (editUser) setEditUser({ ...editUser, accountStatus: e.target.value as "ACTIVATED" | "DEACTIVATED" });
+                    if (editUserState) setEditUserState({ ...editUserState, accountStatus: e.target.value as "ACTIVATED" | "DEACTIVATED" });
                     else setNewUser({ ...newUser, accountStatus: e.target.value as "ACTIVATED" | "DEACTIVATED" });
                   }}
                 >
@@ -233,7 +226,7 @@ export default function UsersPage() {
               <button
                 onClick={() => {
                   setShowForm(false);
-                  setEditUser(null);
+                  setEditUserState(null);
                 }}
                 className="bg-gray-200 px-5 py-2 rounded-xl hover:bg-gray-300 transition"
               >

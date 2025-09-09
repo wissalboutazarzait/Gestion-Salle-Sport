@@ -9,7 +9,6 @@ export interface SessionException {
   status: "resolved" | "unresolved" | "in progress" | string; 
 }
 
-
 export const getSessionExceptions = () => {
   return getData<SessionException[]>("/session-exceptions");
 };

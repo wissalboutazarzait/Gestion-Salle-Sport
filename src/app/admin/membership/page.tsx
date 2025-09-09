@@ -1,29 +1,29 @@
 "use client";
 
-import React, { useState, useEffect, ChangeEvent } from "react";
+import { useEffect, useState, ChangeEvent } from "react";
 import { X } from "lucide-react";
+import { useDispatch, useSelector } from "react-redux";
+import { RootState, AppDispatch } from "@/store";
 import {
-  getUserOptions,
-  getPlans,
-  getMembers,
-  createMember,
-  updateMember,
-  deleteMember,
-  Member,
-  Plan,
-  UserOption,
-} from "@/services/membership";
+  fetchMembers,
+  addMember,
+  editMember,
+  removeMember,
+  fetchPlans,
+  fetchUserOptions,
+} from "@/store/membershipSlice";
+import { Member, Plan, UserOption } from "@/services/membership";
 
-const MembershipPage: React.FC = () => {
+export default function MembershipPage() {
+  const dispatch = useDispatch<AppDispatch>();
+  const { members, plans, userOptions, loading, error } = useSelector(
+    (state: RootState) => state.membership
+  );
+
   const [activeTab, setActiveTab] = useState<"liste" | "plan">("liste");
-
-  const [userOptions, setUserOptions] = useState<UserOption[]>([]);
-  const [plans, setPlans] = useState<Plan[]>([]);
-  const [members, setMembers] = useState<Member[]>([]);
-
-  // Membres
   const [showMemberForm, setShowMemberForm] = useState(false);
   const [editingMemberId, setEditingMemberId] = useState<number | null>(null);
+
   const [memberFormData, setMemberFormData] = useState<Omit<Member, "id">>({
     userId: 0,
     userName: "",
@@ -32,81 +32,84 @@ const MembershipPage: React.FC = () => {
     expiryDate: "",
     amountToPay: 0,
     paidAmount: 0,
-    plan: { id: 0, name: "", months: 0, monthlyPrice: 0, discount: 0, ADDEDAYS: 0 },
-    planName: "",
+    plan: { name: "", months: 0 },
     userStatus: "",
     paymentStatus: undefined,
     paymentMethod: "",
   });
-  const [showMemberDetails, setShowMemberDetails] = useState<Member | null>(null);
 
-  // Plans
-  const [showPlanForm, setShowPlanForm] = useState(false);
-  const [editingPlanId, setEditingPlanId] = useState<number | null>(null);
-  const [planFormData, setPlanFormData] = useState<Omit<Plan, "id">>({
-    name: "",
-    months: 1,
-    monthlyPrice: 0,
-    discount: 0,
-    ADDEDAYS: 0,
-  });
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
 
-  //  Charger les données
+  const [currentPage, setCurrentPage] = useState(1);
+  const pageSize = 10;
+  const paginatedMembers = members.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  const totalPages = Math.ceil(members.length / pageSize);
+
   useEffect(() => {
-    const fetchData = async () => {
-      try {
-        const usersResp = await getUserOptions();
-        const plansResp = await getPlans();
-        const membersResp = await getMembers();
+    dispatch(fetchUserOptions());
+    dispatch(fetchPlans());
+    dispatch(fetchMembers());
+  }, [dispatch]);
 
-        setUserOptions(usersResp.data);
-        setPlans(plansResp.data);
-        setMembers(membersResp.data);
-      } catch (error) {
-        console.error(error);
+  useEffect(() => {
+    if (memberFormData.plan.name && memberFormData.startDate && memberFormData.expiryDate) {
+      const start = new Date(memberFormData.startDate);
+      const end = new Date(memberFormData.expiryDate);
+      const monthsDiff = ((end.getFullYear() - start.getFullYear()) * 12) + (end.getMonth() - start.getMonth()) + 1;
+      
+      const fullPlan = plans.find(p => p.name === memberFormData.plan.name);
+      if (fullPlan) {
+        const total = monthsDiff * fullPlan.monthlyPrice * (1 - fullPlan.discount / 100);
+        setMemberFormData(prev => ({ ...prev, amountToPay: total }));
       }
-    };
-    fetchData();
-  }, []);
+    }
+  }, [memberFormData.plan, memberFormData.startDate, memberFormData.expiryDate, plans]);
 
-  // Handlers Membres
   const handleMemberChange = (e: ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     const { name, value } = e.target;
     if (name === "userId") {
-      const selectedUser = userOptions.find((u) => u.id === Number(value));
-      setMemberFormData({
-        ...memberFormData,
-        userId: Number(value),
-        userName: selectedUser?.name || "",
-        email: selectedUser?.email || "",
-      });
+      const u = userOptions.find((u) => u.id === Number(value));
+      setMemberFormData({ ...memberFormData, userId: Number(value), email: u?.email || "" });
     } else if (name === "plan") {
-      const selectedPlan = plans.find((p) => p.id === Number(value));
-      if (selectedPlan) {
-        setMemberFormData({
-          ...memberFormData,
-          plan: selectedPlan,
-          planName: selectedPlan.name,
-        });
-      }
-    } else if (name === "amountToPay" || name === "paidAmount") {
+      const p = plans.find((p) => p.id === Number(value));
+      if (p) setMemberFormData({ ...memberFormData, plan: { name: p.name, months: p.months } });
+    } else if (name === "paidAmount") {
       setMemberFormData({ ...memberFormData, [name]: Number(value) });
     } else {
       setMemberFormData({ ...memberFormData, [name]: value });
     }
   };
 
+  const validateForm = (): string | null => {
+    const { startDate, expiryDate, paidAmount, amountToPay, userId, plan } = memberFormData;
+    if (userId === 0) return "Veuillez sélectionner un utilisateur.";
+    if (!plan.name) return "Veuillez sélectionner un plan.";
+    if (!startDate || !expiryDate) return "Veuillez renseigner les dates.";
+    if (new Date(expiryDate) <= new Date(startDate)) return "La date d'expiration doit être après la date de début.";
+    if (paidAmount < 0 || paidAmount > amountToPay) return "Le montant payé est invalide.";
+    return null;
+  };
+
   const handleMemberSubmit = async () => {
+    const errorMsg = validateForm();
+    if (errorMsg) {
+      setFormError(errorMsg);
+      return;
+    }
+
+    setFormError(null);
+
     try {
       if (editingMemberId !== null) {
-        await updateMember(editingMemberId, memberFormData);
+        await dispatch(editMember({ id: editingMemberId, ...memberFormData })).unwrap();
+        setSuccessMessage("Membre modifié avec succès !");
       } else {
-        await createMember(memberFormData);
+        await dispatch(addMember(memberFormData)).unwrap();
+        setSuccessMessage("Membre ajouté avec succès !");
       }
 
-      const membersResp = await getMembers();
-      setMembers(membersResp.data);
-
+      setTimeout(() => setSuccessMessage(null), 3000);
       setMemberFormData({
         userId: 0,
         userName: "",
@@ -115,60 +118,36 @@ const MembershipPage: React.FC = () => {
         expiryDate: "",
         amountToPay: 0,
         paidAmount: 0,
-        plan: { id: 0, name: "", months: 0, monthlyPrice: 0, discount: 0, ADDEDAYS: 0 },
-        planName: "",
+        plan: { name: "", months: 0 },
         userStatus: "",
         paymentStatus: undefined,
         paymentMethod: "",
       });
       setEditingMemberId(null);
       setShowMemberForm(false);
-    } catch (error) {
-      console.error(error);
+    } catch {
+      setFormError("Erreur lors de l'enregistrement.");
     }
   };
 
   const handleMemberDelete = async (id: number) => {
     try {
-      await deleteMember(id);
-      const membersResp = await getMembers();
-      setMembers(membersResp.data);
-    } catch (error) {
-      console.error(error);
+      await dispatch(removeMember(id)).unwrap();
+      setSuccessMessage("Membre supprimé avec succès !");
+      setTimeout(() => setSuccessMessage(null), 3000);
+    } catch {
+      setFormError("Erreur lors de la suppression.");
     }
-  };
-
-  const handleViewDetails = (member: Member) => setShowMemberDetails(member);
-
-  // Handlers Plans
-  const handlePlanChange = (e: ChangeEvent<HTMLInputElement>) => {
-    const { name, value } = e.target;
-    setPlanFormData({
-      ...planFormData,
-      [name]: ["months", "monthlyPrice", "discount", "ADDEDAYS"].includes(name) ? Number(value) : value,
-    });
-  };
-
-  const handlePlanSubmit = () => {
-    if (editingPlanId !== null) {
-      setPlans(plans.map((p) => (p.id === editingPlanId ? { id: p.id, ...planFormData } : p)));
-    } else {
-      const newPlan: Plan = {
-        id: plans.length ? Math.max(...plans.map((p) => p.id)) + 1 : 1,
-        ...planFormData,
-      };
-      setPlans([...plans, newPlan]);
-    }
-    setPlanFormData({ name: "", months: 1, monthlyPrice: 0, discount: 0, ADDEDAYS: 0 });
-    setEditingPlanId(null);
-    setShowPlanForm(false);
   };
 
   return (
     <div className="min-h-screen p-6 bg-gray-50">
       <h1 className="text-3xl font-bold text-gray-800 mb-6">Gestion des Membres</h1>
 
-      {/* Onglets */}
+      {error && <div className="bg-red-500 text-white px-4 py-2 rounded mb-4">{error}</div>}
+      {formError && <div className="bg-red-500 text-white px-4 py-2 rounded mb-4">{formError}</div>}
+      {successMessage && <div className="fixed top-4 right-4 bg-green-500 text-white px-4 py-2 rounded">{successMessage}</div>}
+
       <div className="flex gap-4 mb-6 border-b border-gray-200">
         <button
           onClick={() => setActiveTab("liste")}
@@ -184,7 +163,8 @@ const MembershipPage: React.FC = () => {
         </button>
       </div>
 
-      {/* Liste Membres */}
+      {loading && <p>Chargement...</p>}
+
       {activeTab === "liste" && (
         <div className="bg-white shadow-lg rounded-xl p-6">
           <div className="flex justify-between items-center mb-4">
@@ -211,37 +191,49 @@ const MembershipPage: React.FC = () => {
               </tr>
             </thead>
             <tbody>
-              {members.map((member) => (
+              {paginatedMembers.map((member) => (
                 <tr key={member.id} className="border-b border-gray-200 hover:bg-gray-50 transition">
-                  <td className="p-3">{member.userName}<br /><span className="text-gray-400 text-xs">{member.email}</span></td>
+                  <td className="p-3">{userOptions.find(u => u.id === member.userId)?.name}<br/><span className="text-gray-400 text-xs">{member.email}</span></td>
                   <td className="p-3">{member.startDate} → {member.expiryDate}</td>
                   <td className="p-3">{member.amountToPay} DH</td>
                   <td className="p-3">{member.paidAmount} DH</td>
-                  <td className="p-3">{member.plan.name}</td>
+                  <td className="p-3">{member.plan.name} ({member.plan.months} mois)</td>
                   <td className="p-3">{member.userStatus}</td>
                   <td className="p-3">{member.paymentStatus || "—"}</td>
                   <td className="p-3 flex justify-center gap-2">
-                    <button className="text-blue-500 hover:scale-110 transition" onClick={() => handleViewDetails(member)}>👁️</button>
-                    <button className="text-red-500 hover:scale-110 transition" onClick={() => handleMemberDelete(member.id)}>🗑️</button>
+                    <button
+                      className="text-blue-500 hover:scale-110 transition"
+                      onClick={() => { setEditingMemberId(member.id); setMemberFormData({ ...member }); setShowMemberForm(true); }}
+                    >
+                      ✏️
+                    </button>
+                    <button
+                      className="text-red-500 hover:scale-110 transition"
+                      onClick={() => handleMemberDelete(member.id)}
+                    >
+                      🗑️
+                    </button>
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
+
+          {/* Pagination */}
+          {totalPages > 1 && (
+            <div className="flex justify-end gap-2 mt-4">
+              <button disabled={currentPage===1} onClick={() => setCurrentPage(prev => Math.max(prev-1,1))} className="px-2 py-1 border rounded">Précédent</button>
+              <span className="px-2 py-1">{currentPage}/{totalPages}</span>
+              <button disabled={currentPage===totalPages} onClick={() => setCurrentPage(prev => Math.min(prev+1,totalPages))} className="px-2 py-1 border rounded">Suivant</button>
+            </div>
+          )}
         </div>
       )}
 
-      {/* Liste Plans */}
       {activeTab === "plan" && (
         <div className="bg-white shadow-lg rounded-xl p-6">
           <div className="flex justify-between items-center mb-4">
             <h2 className="text-lg font-semibold text-gray-700">Plans Disponibles</h2>
-            <button
-              onClick={() => setShowPlanForm(true)}
-              className="bg-green-600 text-white px-4 py-2 rounded-lg hover:bg-green-700"
-            >
-              + Ajouter un Plan
-            </button>
           </div>
 
           <table className="w-full border-collapse text-sm">
@@ -252,7 +244,6 @@ const MembershipPage: React.FC = () => {
                 <th className="p-3">Prix mensuel</th>
                 <th className="p-3">Remise</th>
                 <th className="p-3">Jours ajoutés</th>
-                <th className="p-3 text-center">Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -263,20 +254,6 @@ const MembershipPage: React.FC = () => {
                   <td className="p-3">{plan.monthlyPrice} DH</td>
                   <td className="p-3">{plan.discount} %</td>
                   <td className="p-3">{plan.ADDEDAYS}</td>
-                  <td className="p-3 flex justify-center gap-2">
-                    <button
-                      className="text-blue-500 hover:scale-110 transition"
-                      onClick={() => { setEditingPlanId(plan.id); setPlanFormData({ name: plan.name, months: plan.months, monthlyPrice: plan.monthlyPrice, discount: plan.discount, ADDEDAYS: plan.ADDEDAYS }); setShowPlanForm(true); }}
-                    >
-                      ✏️
-                    </button>
-                    <button
-                      className="text-red-500 hover:scale-110 transition"
-                      onClick={() => setPlans(plans.filter(p => p.id !== plan.id))}
-                    >
-                      🗑️
-                    </button>
-                  </td>
                 </tr>
               ))}
             </tbody>
@@ -284,44 +261,6 @@ const MembershipPage: React.FC = () => {
         </div>
       )}
 
-      {/* Modal Plan */}
-      {showPlanForm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
-          <div className="bg-white rounded-lg shadow-xl w-full max-w-md p-6 relative">
-            <button className="absolute top-4 right-4 text-gray-500 hover:text-gray-800" onClick={() => setShowPlanForm(false)}><X size={24} /></button>
-            <h2 className="text-2xl font-bold mb-6 text-gray-800 text-center">{editingPlanId ? "Modifier un Plan" : "Ajouter un Plan"}</h2>
-
-            <div className="flex flex-col gap-4">
-              <div className="flex flex-col">
-                <label className="text-gray-700 font-medium mb-1">Nom du Plan</label>
-                <input type="text" name="name" value={planFormData.name} onChange={handlePlanChange} className="border p-2 rounded w-full"/>
-              </div>
-              <div className="flex flex-col">
-                <label className="text-gray-700 font-medium mb-1">Durée (mois)</label>
-                <input type="number" name="months" value={planFormData.months} onChange={handlePlanChange} className="border p-2 rounded w-full"/>
-              </div>
-              <div className="flex flex-col">
-                <label className="text-gray-700 font-medium mb-1">Prix Mensuel</label>
-                <input type="number" name="monthlyPrice" value={planFormData.monthlyPrice} onChange={handlePlanChange} className="border p-2 rounded w-full"/>
-              </div>
-              <div className="flex flex-col">
-                <label className="text-gray-700 font-medium mb-1">Remise (%)</label>
-                <input type="number" name="discount" value={planFormData.discount} onChange={handlePlanChange} className="border p-2 rounded w-full"/>
-              </div>
-              <div className="flex flex-col">
-                <label className="text-gray-700 font-medium mb-1">Jours ajoutés</label>
-                <input type="number" name="ADDEDAYS" value={planFormData.ADDEDAYS} onChange={handlePlanChange} className="border p-2 rounded w-full"/>
-              </div>
-
-              <button onClick={handlePlanSubmit} className="bg-green-600 text-white px-4 py-2 rounded-lg hover:bg-green-700">
-                {editingPlanId ? "Modifier" : "Ajouter"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Modal Ajouter/Modifier Membre Intégré */}
       {showMemberForm && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
           <div className="bg-white rounded-lg shadow-xl w-full max-w-lg p-6 relative">
@@ -332,7 +271,6 @@ const MembershipPage: React.FC = () => {
               {editingMemberId ? "Modifier un Membre" : "Ajouter un Membre"}
             </h2>
 
-            {/* 🔹 Membership Details */}
             <div className="mb-6">
               <h3 className="text-lg font-semibold mb-4 text-gray-700">Membership Details</h3>
               <div className="flex flex-col gap-4">
@@ -346,56 +284,49 @@ const MembershipPage: React.FC = () => {
 
                 <div className="flex flex-col">
                   <label className="text-gray-700 font-medium mb-1">Plan</label>
-                  <select name="plan" value={memberFormData.plan.id} onChange={handleMemberChange} className="border p-2 rounded w-full">
-                    <option value={0}>Sélectionner un plan</option>
+                  <select name="plan" value={memberFormData.plan.name} onChange={handleMemberChange} className="border p-2 rounded w-full">
+                    <option value="">Sélectionner un plan</option>
                     {plans.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
                   </select>
                 </div>
 
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="flex flex-col">
+                <div className="flex gap-4">
+                  <div className="flex-1 flex flex-col">
                     <label className="text-gray-700 font-medium mb-1">Date de début</label>
-                    <input type="date" name="startDate" value={memberFormData.startDate} onChange={handleMemberChange} className="border p-2 rounded w-full"/>
+                    <input type="date" name="startDate" value={memberFormData.startDate} onChange={handleMemberChange} className="border p-2 rounded"/>
                   </div>
-                  <div className="flex flex-col">
-                    <label className="text-gray-700 font-medium mb-1">Date de fin</label>
-                    <input type="date" name="expiryDate" value={memberFormData.expiryDate} onChange={handleMemberChange} className="border p-2 rounded w-full"/>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="flex flex-col">
-                    <label className="text-gray-700 font-medium mb-1">Montant à payer</label>
-                    <input type="number" name="amountToPay" value={memberFormData.amountToPay} onChange={handleMemberChange} className="border p-2 rounded w-full"/>
-                  </div>
-                  <div className="flex flex-col">
-                    <label className="text-gray-700 font-medium mb-1">Montant payé</label>
-                    <input type="number" name="paidAmount" value={memberFormData.paidAmount} onChange={handleMemberChange} className="border p-2 rounded w-full"/>
+                  <div className="flex-1 flex flex-col">
+                    <label className="text-gray-700 font-medium mb-1">Date d'expiration</label>
+                    <input type="date" name="expiryDate" value={memberFormData.expiryDate} onChange={handleMemberChange} className="border p-2 rounded"/>
                   </div>
                 </div>
               </div>
             </div>
 
-            {/* 🔹 Payment Details */}
             <div className="mb-6">
               <h3 className="text-lg font-semibold mb-4 text-gray-700">Payment Details</h3>
-              <div className="flex flex-col gap-4">
-                <div className="flex flex-col">
+              <div className="flex gap-4">
+                <div className="flex-1 flex flex-col">
+                  <label className="text-gray-700 font-medium mb-1">Montant payé</label>
+                  <input type="number" name="paidAmount" value={memberFormData.paidAmount} onChange={handleMemberChange} className="border p-2 rounded"/>
+                </div>
+                <div className="flex-1 flex flex-col">
                   <label className="text-gray-700 font-medium mb-1">Méthode de paiement</label>
-                  <input type="text" name="paymentMethod" value={memberFormData.paymentMethod || ""} onChange={handleMemberChange} className="border p-2 rounded w-full"/>
+                  <input type="text" name="paymentMethod" value={memberFormData.paymentMethod} onChange={handleMemberChange} className="border p-2 rounded"/>
                 </div>
               </div>
             </div>
 
-            <button onClick={handleMemberSubmit} className="bg-green-600 text-white px-4 py-2 rounded-lg hover:bg-green-700 w-full">
+            <button 
+              onClick={handleMemberSubmit} 
+              className="w-full bg-green-600 text-white p-3 rounded-lg hover:bg-green-700 disabled:opacity-50" 
+              disabled={loading}
+            >
               {editingMemberId ? "Modifier" : "Ajouter"}
             </button>
           </div>
         </div>
       )}
-
     </div>
   );
-};
-
-export default MembershipPage;
+}
